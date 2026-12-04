@@ -13,6 +13,8 @@ class FakeGraph:
     def __init__(self) -> None:
         self.routes: dict[tuple[str, str], Any] = {}
         self.calls: list[tuple[str, str]] = []
+        self.last_params: dict[str, str] | None = None
+        self.last_body: Any = None
 
     def route(self, method: str, path: str, body: Any) -> FakeGraph:
         """Register a response for (METHOD, path); chainable."""
@@ -27,6 +29,8 @@ class FakeGraph:
 
     def get(self, path: str, params: dict[str, str] | None = None) -> Any:
         self.calls.append(("GET", path))
+        self.last_params = params
+        self.last_body = None
         return self._find("GET", path)
 
     def post(
@@ -37,6 +41,8 @@ class FakeGraph:
         headers: dict[str, str] | None = None,
     ) -> Any:
         self.calls.append(("POST", path))
+        self.last_params = params
+        self.last_body = json_body
         return self._find("POST", path)
 
     def patch(
@@ -46,10 +52,14 @@ class FakeGraph:
         params: dict[str, str] | None = None,
     ) -> Any:
         self.calls.append(("PATCH", path))
+        self.last_params = params
+        self.last_body = json_body
         return self._find("PATCH", path)
 
     def delete(self, path: str) -> Any:
         self.calls.append(("DELETE", path))
+        self.last_params = None
+        self.last_body = None
         return self._find("DELETE", path)
 
     def put(
@@ -59,10 +69,14 @@ class FakeGraph:
         headers: dict[str, str] | None = None,
     ) -> Any:
         self.calls.append(("PUT", path))
+        self.last_params = None
+        self.last_body = content
         return self._find("PUT", path)
 
     def fetch_all(self, path: str, params: dict[str, str] | None = None) -> list[Any]:
         self.calls.append(("GET", path))
+        self.last_params = params
+        self.last_body = None
         return list(self._find("GET", path))
 
 

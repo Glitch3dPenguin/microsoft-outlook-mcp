@@ -10,11 +10,14 @@ Folder semantics (hard requirements):
 
 from __future__ import annotations
 
-from typing import Any
+import html as html_lib
+import re
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from microsoft_outlook_mcp.auth.msal_auth import AuthError
 from microsoft_outlook_mcp.context import AppContext
@@ -129,6 +132,253 @@ def create_folder_impl(ctx: AppContext, name: str, parent_folder: str | None) ->
     return dumps(created)
 
 
+def _validate_count(count: int) -> None:
+    if not 1 <= count <= 50:
+        raise ValueError("count must be between 1 and 50")
+
+
+def _quote(value: str) -> str:
+    """Escape a string for use inside a single-quoted KQL expression."""
+    return value.replace("'", "''")
+
+
+def _split_addresses(value: str | None) -> list[str]:
+    if not value:
+        return []
+    addresses = [part.strip() for part in value.split(",") if part.strip()]
+    if not addresses:
+        raise ValueError(f"address list is empty: {value!r}")
+    return addresses
+
+
+def _email_recipients(value: str | None) -> list[dict[str, dict[str, str]]]:
+    return [{"emailAddress": {"address": address}} for address in _split_addresses(value)]
+
+
+def _address(value: Any) -> str | None:
+    if isinstance(value, dict):
+        inner = value.get("emailAddress")
+        if isinstance(inner, dict):
+            address = inner.get("address")
+            if isinstance(address, str):
+                return address
+    return None
+
+
+def _addresses(values: Any) -> list[str]:
+    result: list[str] = []
+    if isinstance(values, list):
+        for value in values:
+            address = _address(value)
+            if address:
+                result.append(address)
+    return result
+
+
+def _html_to_text(document: str) -> str:
+    """Reduce an HTML body to visible text (drops script/style and markup)."""
+    text = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", document)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</(p|div|tr|li|h[1-6])>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_lib.unescape(text)
+    lines = [line.strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+MESSAGE_SELECT = (
+    "id,subject,from,toRecipients,receivedDateTime,isRead,importance,hasAttachments,bodyPreview"
+)
+
+
+def list_emails_impl(ctx: AppContext, folder: str = "inbox", count: int = 10) -> str:
+    """Lists recent emails from a folder, newest first (max 50)."""
+    _validate_count(count)
+    graph = ctx.client()
+    folder_id = resolve_folder_id(graph, folder)
+    params = {
+        "$top": str(count),
+        "$orderby": "receivedDateTime desc",
+        "$select": MESSAGE_SELECT,
+    }
+    page = graph.get(f"me/mailFolders/{folder_id}/messages", params)
+    value = page.get("value", []) if isinstance(page, dict) else []
+    return dumps({"folder": folder, "count": len(value), "messages": value})
+
+
+def search_emails_impl(
+    ctx: AppContext,
+    query: str,
+    folder: str = "inbox",
+    from_: str | None = None,
+    to: str | None = None,
+    subject: str | None = None,
+    hasAttachments: bool | None = None,
+    unreadOnly: bool | None = None,
+    count: int = 10,
+) -> str:
+    """Searches a folder with a KQL query plus optional from/to/subject filters."""
+    _validate_count(count)
+    query = query.strip()
+    if not query:
+        raise ValueError("query must not be empty")
+    graph = ctx.client()
+    folder_id = resolve_folder_id(graph, folder)
+    filters: list[str] = []
+    if from_:
+        filters.append(f"from/emailAddress/address eq '{_quote(from_.strip())}'")
+    if to:
+        filters.append(f"toRecipients/0/emailAddress/address eq '{_quote(to.strip())}'")
+    if subject:
+        filters.append(f"subject eq '{_quote(subject.strip())}'")
+    if hasAttachments is not None:
+        filters.append(f"hasAttachments eq {'true' if hasAttachments else 'false'}")
+    if unreadOnly:
+        filters.append("isRead eq false")
+    params: dict[str, str] = {
+        "$top": str(count),
+        "$orderby": "receivedDateTime desc",
+        "$select": MESSAGE_SELECT,
+        "$search": f"'{_quote(query)}'",
+    }
+    if filters:
+        params["$filter"] = " and ".join(filters)
+    page = graph.get(f"me/mailFolders/{folder_id}/messages", params)
+    value = page.get("value", []) if isinstance(page, dict) else []
+    return dumps({"folder": folder, "query": query, "count": len(value), "messages": value})
+
+
+def read_email_impl(ctx: AppContext, id: str, includeRawHtml: bool = False) -> str:
+    """Reads a message; HTML bodies are reduced to visible text by default."""
+    graph = ctx.client()
+    message = graph.get(f"me/messages/{id}")
+    if not isinstance(message, dict):
+        raise GraphError(500, "unexpected_response", "message payload was not an object")
+    body = message.get("body") or {}
+    content = str(body.get("content") or "")
+    content_type = str(body.get("contentType") or "Text")
+    is_html = content_type.lower() == "html"
+    result: dict[str, Any] = {
+        "id": message.get("id"),
+        "subject": message.get("subject"),
+        "from": _address(message.get("from")),
+        "to": _addresses(message.get("toRecipients")),
+        "receivedDateTime": message.get("receivedDateTime"),
+        "isRead": message.get("isRead"),
+        "importance": message.get("importance"),
+        "hasAttachments": message.get("hasAttachments"),
+        "bodyText": _html_to_text(content) if is_html else content,
+    }
+    if includeRawHtml and is_html:
+        result["rawHtml"] = content
+    return dumps(result)
+
+
+def send_email_impl(
+    ctx: AppContext,
+    to: str,
+    subject: str,
+    body: str,
+    cc: str | None = None,
+    bcc: str | None = None,
+    isHtml: bool = False,
+    importance: str = "normal",
+    saveToSentItems: bool = True,
+) -> str:
+    """Sends a message via /me/sendMail."""
+    if not to.strip():
+        raise ValueError("to must not be empty")
+    if not subject.strip():
+        raise ValueError("subject must not be empty")
+    if importance not in ("normal", "high", "low"):
+        raise ValueError("importance must be one of normal, high, low")
+    graph = ctx.client()
+    message: dict[str, Any] = {
+        "subject": subject,
+        "body": {"contentType": "HTML" if isHtml else "Text", "content": body or ""},
+        "toRecipients": _email_recipients(to),
+    }
+    cc_recipients = _email_recipients(cc)
+    if cc_recipients:
+        message["ccRecipients"] = cc_recipients
+    bcc_recipients = _email_recipients(bcc)
+    if bcc_recipients:
+        message["bccRecipients"] = bcc_recipients
+    if importance != "normal":
+        message["importance"] = importance
+    graph.post("me/sendMail", {"message": message, "saveToSentItems": saveToSentItems})
+    return f"Email sent to {', '.join(_split_addresses(to))}."
+
+
+def draft_email_impl(
+    ctx: AppContext,
+    to: str | None = None,
+    cc: str | None = None,
+    bcc: str | None = None,
+    subject: str | None = None,
+    body: str | None = None,
+    importance: str | None = None,
+) -> str:
+    """Saves a draft via POST /me/messages; all fields optional."""
+    if not any(part for part in (to, cc, bcc, subject, body)):
+        raise ValueError("Nothing to draft: provide at least one of to, cc, bcc, subject, or body")
+    if importance is not None and importance not in ("normal", "high", "low"):
+        raise ValueError("importance must be one of normal, high, low")
+    graph = ctx.client()
+    message: dict[str, Any] = {"subject": subject or ""}
+    if body is not None:
+        message["body"] = {"contentType": "Text", "content": body}
+    to_recipients = _email_recipients(to)
+    if to_recipients:
+        message["toRecipients"] = to_recipients
+    cc_recipients = _email_recipients(cc)
+    if cc_recipients:
+        message["ccRecipients"] = cc_recipients
+    bcc_recipients = _email_recipients(bcc)
+    if bcc_recipients:
+        message["bccRecipients"] = bcc_recipients
+    if importance is not None and importance != "normal":
+        message["importance"] = importance
+    created = graph.post("me/messages", message)
+    created_id = created.get("id") if isinstance(created, dict) else None
+    return f"Draft created (id: {created_id})."
+
+
+def mark_as_read_impl(ctx: AppContext, id: str, isRead: bool = True) -> str:
+    """Marks a message as read (or unread when isRead is false)."""
+    graph = ctx.client()
+    graph.patch(f"me/messages/{id}", {"isRead": isRead})
+    return "Email marked as read." if isRead else "Email marked as unread."
+
+
+def delete_email_impl(ctx: AppContext, id: str, permanent: bool = False) -> str:
+    """Deletes a message: soft delete by default, hard delete with permanent."""
+    graph = ctx.client()
+    if permanent:
+        graph.post(f"me/messages/{id}/permanentDelete")
+        return "Email permanently deleted."
+    graph.delete(f"me/messages/{id}")
+    return "Email moved to Deleted Items."
+
+
+def move_emails_impl(
+    ctx: AppContext,
+    emailIds: str,
+    targetFolder: str,
+    sourceFolder: str = "inbox",
+) -> str:
+    """Moves a comma-separated list of messages to a target folder."""
+    ids = [part.strip() for part in emailIds.split(",") if part.strip()]
+    if not ids:
+        raise ValueError("emailIds must not be empty")
+    graph = ctx.client()
+    source_id = resolve_folder_id(graph, sourceFolder)
+    target_id = resolve_folder_id(graph, targetFolder)
+    for message_id in ids:
+        graph.post(f"me/mailFolders/{source_id}/messages/{message_id}/move", {"id": target_id})
+    return f"Moved {len(ids)} message(s) from {sourceFolder} to {targetFolder}."
+
+
 def register_email_tools(server: MCPServer, ctx: AppContext) -> None:
     """Register email tools on the MCP server."""
 
@@ -162,5 +412,174 @@ def register_email_tools(server: MCPServer, ctx: AppContext) -> None:
         """Creates a new mail folder, optionally under an existing folder path."""
         try:
             return create_folder_impl(ctx, name, parentFolder)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="list-emails",
+        title="List emails",
+        description="Lists recent emails from your inbox",
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def list_emails(
+        folder: Annotated[
+            str, Field(description="Mail folder (slash path), default inbox")
+        ] = "inbox",
+        count: Annotated[int, Field(description="Max results, 1-50", ge=1, le=50)] = 10,
+    ) -> str:
+        """Lists recent emails from your inbox.
+
+        folder is a slash path (e.g. Inbox/Sub); an unknown folder is an error.
+        """
+        try:
+            return list_emails_impl(ctx, folder, count)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="search-emails",
+        title="Search emails",
+        description="Search for emails using various criteria",
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def search_emails(
+        query: Annotated[str, Field(description="KQL search query")],
+        folder: Annotated[str, Field(description="Mail folder (slash path)")] = "inbox",
+        from_: Annotated[
+            str | None, Field(alias="from", description="Sender address filter")
+        ] = None,
+        to: Annotated[str | None, Field(description="Recipient address filter")] = None,
+        subject: Annotated[str | None, Field(description="Subject text filter")] = None,
+        hasAttachments: Annotated[
+            bool | None, Field(description="Only messages with attachments")
+        ] = None,
+        unreadOnly: Annotated[bool | None, Field(description="Only unread messages")] = None,
+        count: Annotated[int, Field(description="Max results, 1-50", ge=1, le=50)] = 10,
+    ) -> str:
+        """Search for emails using various criteria."""
+        raise NotImplementedError  # replaced by the alias shim below
+
+    def _search_shim(**kwargs: Any) -> str:
+        kwargs["from_"] = kwargs.pop("from", None)
+        return search_emails_impl(ctx, **kwargs)
+
+    server._tool_manager._tools["search-emails"].fn = _search_shim
+
+    @server.tool(
+        name="read-email",
+        title="Read email",
+        description=(
+            "Reads the content of a specific email. HTML bodies are sanitized to "
+            "visible text unless includeRawHtml is true."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def read_email(
+        id: Annotated[str, Field(description="Message id")],
+        includeRawHtml: Annotated[bool, Field(description="Also return the raw HTML body")] = False,
+    ) -> str:
+        """Reads the content of a specific email."""
+        try:
+            return read_email_impl(ctx, id, includeRawHtml)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="send-email",
+        title="Send email",
+        description="Composes and sends a new email. Supports plain text and HTML.",
+        annotations=ToolAnnotations(read_only_hint=False, open_world_hint=True),
+    )
+    def send_email(
+        to: Annotated[str, Field(description="Comma-separated recipient addresses")],
+        subject: Annotated[str, Field(description="Subject line")],
+        body: Annotated[str, Field(description="Message body")],
+        cc: Annotated[str | None, Field(description="Comma-separated cc addresses")] = None,
+        bcc: Annotated[str | None, Field(description="Comma-separated bcc addresses")] = None,
+        isHtml: Annotated[bool, Field(description="Body is HTML")] = False,
+        importance: Literal["normal", "high", "low"] = "normal",
+        saveToSentItems: Annotated[bool, Field(description="Copy to Sent Items")] = True,
+    ) -> str:
+        """Composes and sends a new email. Supports both plain text and HTML content."""
+        try:
+            return send_email_impl(
+                ctx, to, subject, body, cc, bcc, isHtml, importance, saveToSentItems
+            )
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="draft-email",
+        title="Draft email",
+        description="Creates and saves an email draft in Outlook",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def draft_email(
+        to: Annotated[str | None, Field(description="Comma-separated recipients")] = None,
+        cc: Annotated[str | None, Field(description="Comma-separated cc addresses")] = None,
+        bcc: Annotated[str | None, Field(description="Comma-separated bcc addresses")] = None,
+        subject: Annotated[str | None, Field(description="Subject line")] = None,
+        body: Annotated[str | None, Field(description="Message body (plain text)")] = None,
+        importance: Annotated[
+            Literal["normal", "high", "low"] | None, Field(description="Importance")
+        ] = None,
+    ) -> str:
+        """Creates and saves an email draft in Outlook."""
+        try:
+            return draft_email_impl(ctx, to, cc, bcc, subject, body, importance)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="mark-as-read",
+        title="Mark as read",
+        description="Marks an email as read or unread",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def mark_as_read(
+        id: Annotated[str, Field(description="Message id")],
+        isRead: Annotated[bool, Field(description="True for read, false for unread")] = True,
+    ) -> str:
+        """Marks an email as read or unread."""
+        try:
+            return mark_as_read_impl(ctx, id, isRead)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="delete-email",
+        title="Delete email",
+        description=(
+            "Deletes an email by moving it to Deleted Items (trash). "
+            "Use permanent=true to hard delete."
+        ),
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def delete_email(
+        id: Annotated[str, Field(description="Message id")],
+        permanent: Annotated[
+            bool, Field(description="Permanently delete instead of trashing")
+        ] = False,
+    ) -> str:
+        """Deletes an email; permanent=true hard deletes it."""
+        try:
+            return delete_email_impl(ctx, id, permanent)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="move-emails",
+        title="Move emails",
+        description="Moves emails from one folder to another",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def move_emails(
+        emailIds: Annotated[str, Field(description="Comma-separated message ids")],
+        targetFolder: Annotated[str, Field(description="Destination folder (slash path)")],
+        sourceFolder: Annotated[str, Field(description="Source folder (slash path)")] = "inbox",
+    ) -> str:
+        """Moves emails from one folder to another."""
+        try:
+            return move_emails_impl(ctx, emailIds, targetFolder, sourceFolder)
         except (GraphError, AuthError, ValueError) as exc:
             raise ToolError(str(exc)) from exc

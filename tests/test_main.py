@@ -19,6 +19,14 @@ EXPECTED_TOOLS = {
     "check-auth-status",
     "list-folders",
     "create-folder",
+    "list-emails",
+    "search-emails",
+    "read-email",
+    "send-email",
+    "draft-email",
+    "mark-as-read",
+    "delete-email",
+    "move-emails",
 }
 
 # The full 34-tool catalog; re-asserted against build_server in P1.
@@ -123,3 +131,18 @@ def test_check_auth_status_authenticated(tmp_path: Path) -> None:
     result = asyncio.run(server.call_tool("check-auth-status", {}))
     assert result.is_error is False
     assert "user@example.com" in result.content[0].text
+
+
+
+def test_search_emails_wrapper_accepts_from_alias(tmp_path: Path) -> None:
+    from conftest import FakeGraph, make_ctx
+
+    fake = FakeGraph()
+    fake.route("GET", "me/mailFolders", [{"id": "inbox-id", "displayName": "Inbox"}])
+    fake.route("GET", "me/mailFolders/inbox-id/messages", {"value": []})
+    server = build_server(make_ctx(fake))
+    result = asyncio.run(server.call_tool("search-emails", {"query": "q", "from": "a@b.c"}))
+    assert result.is_error is False
+    assert fake.last_params is not None
+    assert "from/emailAddress/address eq 'a@b.c'" in (fake.last_params.get("$filter") or "")
+
