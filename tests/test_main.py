@@ -33,6 +33,13 @@ EXPECTED_TOOLS = {
     "list-attachments",
     "read-attachment",
     "download-attachment",
+    "list-events",
+    "create-event",
+    "update-event",
+    "delete-event",
+    "cancel-event",
+    "decline-event",
+    "check-availability",
 }
 
 # The full 34-tool catalog; re-asserted against build_server in P1.
