@@ -27,6 +27,12 @@ EXPECTED_TOOLS = {
     "mark-as-read",
     "delete-email",
     "move-emails",
+    "list-rules",
+    "create-rule",
+    "edit-rule-sequence",
+    "list-attachments",
+    "read-attachment",
+    "download-attachment",
 }
 
 # The full 34-tool catalog; re-asserted against build_server in P1.

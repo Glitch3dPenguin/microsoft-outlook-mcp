@@ -10,8 +10,10 @@ Folder semantics (hard requirements):
 
 from __future__ import annotations
 
+import base64
 import html as html_lib
 import re
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
@@ -583,3 +585,261 @@ def register_email_tools(server: MCPServer, ctx: AppContext) -> None:
             return move_emails_impl(ctx, emailIds, targetFolder, sourceFolder)
         except (GraphError, AuthError, ValueError) as exc:
             raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="list-rules",
+        title="List rules",
+        description="Lists inbox rules in your Outlook account",
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def list_rules(
+        includeDetails: Annotated[
+            bool, Field(description="Include conditions, actions, and exceptions")
+        ] = False,
+    ) -> str:
+        """Lists inbox rules in your Outlook account."""
+        try:
+            return list_rules_impl(ctx, includeDetails)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="create-rule",
+        title="Create rule",
+        description="Creates a new inbox rule",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def create_rule(
+        name: Annotated[str, Field(description="Rule display name")],
+        fromAddresses: Annotated[
+            str | None, Field(description="Comma-separated sender addresses to match")
+        ] = None,
+        containsSubject: Annotated[
+            str | None, Field(description="Subject text to match")
+        ] = None,
+        hasAttachments: Annotated[
+            bool | None, Field(description="Match messages with attachments")
+        ] = None,
+        moveToFolder: Annotated[
+            str | None, Field(description="Folder to move matching messages into")
+        ] = None,
+        markAsRead: Annotated[
+            bool | None, Field(description="Mark matching messages as read")
+        ] = None,
+        isEnabled: Annotated[bool, Field(description="Enable the rule immediately")] = True,
+        sequence: Annotated[int, Field(description="Execution order among rules")] = 100,
+    ) -> str:
+        """Creates a new inbox rule."""
+        try:
+            return create_rule_impl(
+                ctx, name, fromAddresses, containsSubject, hasAttachments,
+                moveToFolder, markAsRead, isEnabled, sequence,
+            )
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="edit-rule-sequence",
+        title="Edit rule sequence",
+        description="Changes the execution order of an existing inbox rule",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def edit_rule_sequence(
+        ruleName: Annotated[str, Field(description="Rule display name")],
+        sequence: Annotated[int, Field(description="New execution order")],
+    ) -> str:
+        """Changes the execution order of an existing inbox rule."""
+        try:
+            return edit_rule_sequence_impl(ctx, ruleName, sequence)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="list-attachments",
+        title="List attachments",
+        description="Lists the attachments of a specific email",
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def list_attachments(id: Annotated[str, Field(description="Message id")]) -> str:
+        """Lists the attachments of a specific email."""
+        try:
+            return list_attachments_impl(ctx, id)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="read-attachment",
+        title="Read attachment",
+        description=(
+            "Reads an attachment from an email. Text content is returned as text; "
+            "binary content is returned base64-encoded."
+        ),
+        annotations=ToolAnnotations(read_only_hint=True),
+    )
+    def read_attachment(
+        id: Annotated[str, Field(description="Message id")],
+        attachmentId: Annotated[str, Field(description="Attachment id")],
+    ) -> str:
+        """Reads an attachment from an email (text or base64)."""
+        try:
+            return read_attachment_impl(ctx, id, attachmentId)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    @server.tool(
+        name="download-attachment",
+        title="Download attachment",
+        description="Downloads an email attachment to a local file",
+        annotations=ToolAnnotations(read_only_hint=False),
+    )
+    def download_attachment(
+        id: Annotated[str, Field(description="Message id")],
+        attachmentId: Annotated[str, Field(description="Attachment id")],
+        outPath: Annotated[str, Field(description="Local file path to write to")],
+    ) -> str:
+        """Downloads an email attachment to a local file."""
+        try:
+            return download_attachment_impl(ctx, id, attachmentId, outPath)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
+
+
+def list_rules_impl(ctx: AppContext, includeDetails: bool = False) -> str:
+    """Lists inbox rules, sorted by execution sequence."""
+    graph = ctx.client()
+    rules = graph.fetch_all("me/mailFolders/inbox/messageRules")
+    rows: list[dict[str, Any]] = []
+    for rule in rules:
+        row: dict[str, Any] = {
+            "id": rule.get("id"),
+            "displayName": rule.get("displayName"),
+            "sequence": rule.get("sequence"),
+            "isEnabled": rule.get("isEnabled"),
+        }
+        if includeDetails:
+            row["conditions"] = rule.get("conditions")
+            row["actions"] = rule.get("actions")
+            row["exceptions"] = rule.get("exceptions")
+        rows.append(row)
+    rows.sort(key=lambda r: (r.get("sequence") is None, r.get("sequence") or 0))
+    return dumps({"count": len(rows), "rules": rows})
+
+
+def create_rule_impl(
+    ctx: AppContext,
+    name: str,
+    fromAddresses: str | None = None,
+    containsSubject: str | None = None,
+    hasAttachments: bool | None = None,
+    moveToFolder: str | None = None,
+    markAsRead: bool | None = None,
+    isEnabled: bool = True,
+    sequence: int = 100,
+) -> str:
+    """Creates an inbox rule from conditions and actions."""
+    if not name.strip():
+        raise ValueError("name must not be empty")
+    graph = ctx.client()
+    conditions: dict[str, Any] = {}
+    actions: dict[str, Any] = {}
+    if fromAddresses:
+        conditions["senderContains"] = _split_addresses(fromAddresses)
+    if containsSubject:
+        conditions["subjectContains"] = [containsSubject.strip()]
+    if hasAttachments:
+        conditions["hasAttachments"] = True
+    if moveToFolder:
+        actions["moveToFolder"] = resolve_folder_id(graph, moveToFolder)
+    if markAsRead:
+        actions["markAsRead"] = True
+    body: dict[str, Any] = {
+        "displayName": name.strip(),
+        "sequence": sequence,
+        "isEnabled": isEnabled,
+        "actions": actions,
+    }
+    if conditions:
+        body["conditions"] = conditions
+    created = graph.post("me/mailFolders/inbox/messageRules", body)
+    return dumps(created)
+
+
+def edit_rule_sequence_impl(ctx: AppContext, ruleName: str, sequence: int) -> str:
+    """Sets a rule's execution order, looking the rule up by display name."""
+    if not ruleName.strip():
+        raise ValueError("ruleName must not be empty")
+    graph = ctx.client()
+    rules = graph.fetch_all("me/mailFolders/inbox/messageRules")
+    key = ruleName.strip().casefold()
+    matches = [r for r in rules if str(r.get("displayName", "")).strip().casefold() == key]
+    if not matches:
+        names = ", ".join(str(r.get("displayName")) for r in rules) or "(none)"
+        raise ValueError(f"Rule not found: '{ruleName}'. Existing rules: {names}")
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous rule name: '{ruleName}' matches {len(matches)} rules")
+    rule = matches[0]
+    graph.patch(f"me/mailFolders/inbox/messageRules/{rule.get('id')}", {"sequence": sequence})
+    return f"Rule '{rule.get('displayName')}' sequence set to {sequence}."
+
+
+def list_attachments_impl(ctx: AppContext, id: str) -> str:
+    """Lists the attachments of a message."""
+    graph = ctx.client()
+    page = graph.get(f"me/messages/{id}/attachments")
+    value = page.get("value", []) if isinstance(page, dict) else []
+    rows = [
+        {
+            "id": att.get("id"),
+            "name": att.get("name"),
+            "size": att.get("size"),
+            "contentType": att.get("contentType"),
+        }
+        for att in value
+        if isinstance(att, dict)
+    ]
+    return dumps({"messageId": id, "count": len(rows), "attachments": rows})
+
+
+def _fetch_attachment_content(graph: Any, id: str, attachmentId: str) -> tuple[bytes, str, str]:
+    """Return (bytes, content type, name) for an attachment."""
+    page = graph.get(f"me/messages/{id}/attachments")
+    content_type = "application/octet-stream"
+    name = attachmentId
+    value = page.get("value", []) if isinstance(page, dict) else []
+    for att in value:
+        if isinstance(att, dict) and att.get("id") == attachmentId:
+            content_type = str(att.get("contentType") or "application/octet-stream")
+            name = str(att.get("name") or attachmentId)
+            break
+    content = graph.get(f"me/messages/{id}/attachments/{attachmentId}/$value")
+    if not isinstance(content, (bytes, bytearray)):
+        raise GraphError(500, "unexpected_response", "attachment content was not binary")
+    return bytes(content), content_type, name
+
+
+def read_attachment_impl(ctx: AppContext, id: str, attachmentId: str) -> str:
+    """Returns an attachment as text (text/*) or base64 (binary)."""
+    graph = ctx.client()
+    data, content_type, name = _fetch_attachment_content(graph, id, attachmentId)
+    payload: dict[str, Any] = {
+        "name": name,
+        "contentType": content_type,
+        "size": len(data),
+    }
+    if content_type.startswith("text/"):
+        payload["text"] = data.decode("utf-8", errors="replace")
+    else:
+        payload["base64"] = base64.b64encode(data).decode("ascii")
+    return dumps(payload)
+
+
+def download_attachment_impl(ctx: AppContext, id: str, attachmentId: str, outPath: str) -> str:
+    """Writes an attachment to a local file and reports the path and size."""
+    graph = ctx.client()
+    data, _content_type, _name = _fetch_attachment_content(graph, id, attachmentId)
+    target = Path(outPath).expanduser()
+    if str(target.parent) and not target.parent.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return dumps({"path": str(target), "size": len(data)})
+
