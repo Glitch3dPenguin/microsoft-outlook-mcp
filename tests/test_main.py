@@ -11,12 +11,14 @@ from microsoft_outlook_mcp.config import Config
 from microsoft_outlook_mcp.context import AppContext
 from microsoft_outlook_mcp.main import build_server
 
-# P0 registers the shared tools only; the full 34-tool catalog is asserted
-# once the email, calendar, and onedrive surfaces land (P1-P3).
+# Grows per commit; the full 34-tool catalog (FULL_CATALOG below) is asserted
+# once all surfaces land. Current state: common + folder tools from P1.
 EXPECTED_TOOLS = {
     "about",
     "authenticate",
     "check-auth-status",
+    "list-folders",
+    "create-folder",
 }
 
 # The full 34-tool catalog; re-asserted against build_server in P1.

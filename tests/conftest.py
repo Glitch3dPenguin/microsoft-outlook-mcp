@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from microsoft_outlook_mcp.context import AppContext
+
 
 class FakeGraph:
     """Stands in for the real Graph client in tool tests."""
@@ -62,3 +64,22 @@ class FakeGraph:
     def fetch_all(self, path: str, params: dict[str, str] | None = None) -> list[Any]:
         self.calls.append(("GET", path))
         return list(self._find("GET", path))
+
+
+class _NoAuth:
+    """Minimal auth stand-in for tool tests (the fake graph needs no token)."""
+
+    def ensure_token(self, scopes: list[str]) -> str:
+        return "tok"
+
+    def status(self) -> Any:
+        raise NotImplementedError
+
+    def force_logout(self) -> None:
+        return None
+
+
+def make_ctx(graph: FakeGraph) -> AppContext:
+    """Build an AppContext wired to the fake graph (no credentials)."""
+    return AppContext(auth=_NoAuth(), graph=graph)
+
