@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "microsoft-outlook-mcp"
+version = "0.1.0"
+description = "MCP server for Outlook email, calendar, and OneDrive via Microsoft Graph"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "e3ndr-agent" }]
+dependencies = [
+    "mcp==2.3.0",
+    "msal==1.39.0",
+    "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff==0.17.6",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+]
+
+[project.scripts]
+microsoft-outlook-mcp = "microsoft_outlook_mcp.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/microsoft_outlook_mcp"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["msal"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
