@@ -1,7 +1,8 @@
-"""Server construction and the stdio entry point."""
+"""Server construction and the entry point (stdio or streamable HTTP)."""
 
 from __future__ import annotations
 
+import argparse
 import sys
 
 from mcp.server import MCPServer
@@ -31,13 +32,27 @@ def build_server(ctx: AppContext | None = None) -> MCPServer:
 
 
 def main() -> None:
-    """Run the MCP server over stdio."""
+    """Run the MCP server over stdio (default) or streamable HTTP."""
+    parser = argparse.ArgumentParser(description="Microsoft Outlook MCP server")
+    parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
     try:
         server = build_server()
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    server.run(transport="stdio")
+    if args.transport == "http":
+        server.run(
+            transport="streamable-http",
+            host=args.host,
+            port=args.port,
+            streamable_http_path="/mcp",
+            stateless_http=True,
+        )
+    else:
+        server.run(transport="stdio")
 
 
 if __name__ == "__main__":
