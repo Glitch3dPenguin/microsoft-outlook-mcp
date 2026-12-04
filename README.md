@@ -75,8 +75,12 @@ OneDrive (8): `onedrive-list`, `onedrive-search`, `onedrive-download`,
 ## Security
 
 - Token and refresh tokens are stored on disk as JSON under
-  `OUTLOOK_MCP_CACHE_DIR` with `0600` permissions. Restrict access to that
-  directory accordingly; encrypted-at-rest caching is a follow-up.
+  `OUTLOOK_MCP_CACHE_DIR`. The cache directory is created with `0700` and each
+  per-account cache file with `0600`. If an existing cache file or directory is
+  ever found group/world-accessible, the server tightens it back to owner-only
+  on startup, and refuses a cache file that is still too permissive.
+- Restrict access to `OUTLOOK_MCP_CACHE_DIR` accordingly; the tokens are protected
+  by file permissions only. Encrypted-at-rest caching is a follow-up.
 - All token/credential diagnostics are written to stderr only. The MCP wire
   is stdout and is never polluted with secrets.
 - `read-email` strips HTML to visible text by default; raw HTML is only

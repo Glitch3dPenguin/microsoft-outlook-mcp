@@ -6,6 +6,7 @@ All diagnostics go to stderr only; the MCP wire is stdout.
 from __future__ import annotations
 
 import os
+import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,13 +38,29 @@ def _log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
+def ensure_private_dir(directory: Path) -> None:
+    """Create directory (and parents) and tighten it to 0700."""
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o700)
+
+
 def write_private(path: Path, data: str) -> None:
-    """Write data to path with 0600 permissions, creating parent dirs."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write data to path with 0600 permissions, in a 0700 directory."""
+    ensure_private_dir(path.parent)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(data)
     os.chmod(path, 0o600)
+    verify_private(path)
+
+
+def verify_private(path: Path) -> None:
+    """Raise if path is readable/writable by anyone other than the owner."""
+    if not path.exists():
+        return
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode & 0o077:
+        raise PermissionError(f"Token cache {path} is too permissive (mode {oct(mode)})")
 
 
 class AuthManager:
@@ -63,7 +80,15 @@ class AuthManager:
             token_cache=self._cache,
         )
 
+    def _tighten_cache_permissions(self) -> None:
+        """Re-tighten an existing cache file and its directory to owner-only."""
+        if self._cache_path.parent.exists():
+            os.chmod(self._cache_path.parent, 0o700)
+        if self._cache_path.exists():
+            os.chmod(self._cache_path, 0o600)
+
     def _load_cache(self) -> None:
+        self._tighten_cache_permissions()
         if not self._cache_path.exists():
             return
         try:

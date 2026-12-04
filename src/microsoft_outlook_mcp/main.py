@@ -6,6 +6,7 @@ import sys
 
 from mcp.server import MCPServer
 
+from microsoft_outlook_mcp import __version__
 from microsoft_outlook_mcp.auth.msal_auth import AuthManager
 from microsoft_outlook_mcp.config import ConfigError, load_config
 from microsoft_outlook_mcp.context import AppContext
@@ -19,6 +20,7 @@ def build_server(ctx: AppContext | None = None) -> MCPServer:
         ctx = AppContext(auth=AuthManager(config))
     server = MCPServer(
         "outlook",
+        version=__version__,
         instructions="Microsoft 365 surfaces: Outlook email, calendar, and OneDrive.",
     )
     common.register_common_tools(server, ctx)

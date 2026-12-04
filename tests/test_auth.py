@@ -1,5 +1,6 @@
 """Tests for the MSAL auth manager (no live credentials)."""
 
+import os
 import stat
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +13,8 @@ from microsoft_outlook_mcp.auth.msal_auth import (
     AuthError,
     AuthManager,
     _log,
+    ensure_private_dir,
+    verify_private,
     write_private,
 )
 from microsoft_outlook_mcp.config import Config
@@ -201,3 +204,41 @@ def test_cache_roundtrip_across_managers(tmp_path: Path) -> None:
     first._save_cache()
     second = AuthManager(make_config(tmp_path), app=FakeApp())
     assert "RefreshToken" in second._cache.serialize()
+
+
+
+def test_write_private_tightens_parent_dir_to_0700(tmp_path: Path) -> None:
+    target = tmp_path / "cache" / "token.json"
+    write_private(target, "{}")
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert stat.S_IMODE(target.parent.stat().st_mode) == 0o700
+
+
+def test_verify_private_accepts_owner_only(tmp_path: Path) -> None:
+    target = tmp_path / "ok.json"
+    write_private(target, "x")
+    verify_private(target)  # must not raise
+
+
+def test_verify_private_rejects_world_readable(tmp_path: Path) -> None:
+    target = tmp_path / "loose.json"
+    target.write_text("x", encoding="utf-8")
+    os.chmod(target, 0o644)
+    with pytest.raises(PermissionError, match="too permissive"):
+        verify_private(target)
+
+
+def test_ensure_private_dir_creates_0700(tmp_path: Path) -> None:
+    directory = tmp_path / "a" / "b"
+    ensure_private_dir(directory)
+    assert directory.exists()
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
+def test_load_cache_retightens_existing_loose_file(tmp_path: Path) -> None:
+    cache_file = tmp_path / f"{Config.PERSONAL}-{CLIENT_ID}.cache.json"
+    cache_file.write_text('{"AccessToken": {"entry": 1}}', encoding="utf-8")
+    os.chmod(cache_file, 0o644)
+    AuthManager(make_config(tmp_path), app=FakeApp())
+    assert stat.S_IMODE(cache_file.stat().st_mode) == 0o600
+
