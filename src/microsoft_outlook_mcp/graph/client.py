@@ -52,15 +52,15 @@ class GraphClient:
         json_body: dict[str, Any] | list[Any] | None = None,
         headers: dict[str, str] | None = None,
         content: bytes | None = None,
+        auth: bool = True,
     ) -> httpx.Response:
         if path_or_url.startswith("http"):
             url = path_or_url
         else:
             url = self._base_url + path_or_url.lstrip("/")
-        request_headers = {
-            "Authorization": f"Bearer {self._token_provider()}",
-            **(headers or {}),
-        }
+        request_headers: dict[str, str] = dict(headers or {})
+        if auth:
+            request_headers["Authorization"] = f"Bearer {self._token_provider()}"
         if json_body is not None and "Content-Type" not in request_headers:
             request_headers["Content-Type"] = "application/json"
         response = self._client.request(
@@ -129,9 +129,19 @@ class GraphClient:
         return self._request("DELETE", path)
 
     def put(self, path: str, content: bytes, headers: dict[str, str] | None = None) -> Any:
-        """PUT raw bytes (drive content upload, upload session chunks)."""
+        """PUT raw bytes (drive content upload); decodes the response."""
         response = self._request("PUT", path, headers=headers, content=content)
         return self._decode(response)
+
+    def put_raw(
+        self,
+        path: str,
+        content: bytes,
+        headers: dict[str, str] | None = None,
+        auth: bool = True,
+    ) -> httpx.Response:
+        """PUT raw bytes and return the raw response (upload session chunks)."""
+        return self._request("PUT", path, headers=headers, content=content, auth=auth)
 
     def fetch_all(self, path: str, params: dict[str, str] | None = None) -> list[dict[str, Any]]:
         """GET a collection, following ``@odata.nextLink`` until exhausted."""

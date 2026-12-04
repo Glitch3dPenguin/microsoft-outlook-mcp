@@ -1,4 +1,4 @@
-"""Tests for server construction and the common tools (no network)."""
+"""Tests for server construction and the full tool catalog (no network)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,13 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from conftest import FakeGraph, make_ctx
 from microsoft_outlook_mcp.auth.msal_auth import AuthManager
 from microsoft_outlook_mcp.config import Config
 from microsoft_outlook_mcp.context import AppContext
 from microsoft_outlook_mcp.main import build_server
 
-# Grows per commit; the full 34-tool catalog (FULL_CATALOG below) is asserted
-# once all surfaces land. Current state: common + folder tools from P1.
+# The full 34-tool catalog (common + email + calendar + onedrive).
 EXPECTED_TOOLS = {
     "about",
     "authenticate",
@@ -26,33 +26,6 @@ EXPECTED_TOOLS = {
     "draft-email",
     "mark-as-read",
     "delete-email",
-    "move-emails",
-    "list-rules",
-    "create-rule",
-    "edit-rule-sequence",
-    "list-attachments",
-    "read-attachment",
-    "download-attachment",
-    "list-events",
-    "create-event",
-    "update-event",
-    "delete-event",
-    "cancel-event",
-    "decline-event",
-    "check-availability",
-}
-
-# The full 34-tool catalog; re-asserted against build_server in P1.
-FULL_CATALOG = {
-    "list-emails",
-    "search-emails",
-    "read-email",
-    "send-email",
-    "draft-email",
-    "mark-as-read",
-    "delete-email",
-    "list-folders",
-    "create-folder",
     "move-emails",
     "list-rules",
     "create-rule",
@@ -146,10 +119,7 @@ def test_check_auth_status_authenticated(tmp_path: Path) -> None:
     assert "user@example.com" in result.content[0].text
 
 
-
-def test_search_emails_wrapper_accepts_from_alias(tmp_path: Path) -> None:
-    from conftest import FakeGraph, make_ctx
-
+def test_search_emails_wrapper_accepts_from_alias() -> None:
     fake = FakeGraph()
     fake.route("GET", "me/mailFolders", [{"id": "inbox-id", "displayName": "Inbox"}])
     fake.route("GET", "me/mailFolders/inbox-id/messages", {"value": []})
@@ -158,4 +128,3 @@ def test_search_emails_wrapper_accepts_from_alias(tmp_path: Path) -> None:
     assert result.is_error is False
     assert fake.last_params is not None
     assert "from/emailAddress/address eq 'a@b.c'" in (fake.last_params.get("$filter") or "")
-
