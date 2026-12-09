@@ -6,11 +6,13 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conftest import FakeGraph, make_ctx
 from microsoft_outlook_mcp.auth.msal_auth import AuthManager
-from microsoft_outlook_mcp.config import Config
+from microsoft_outlook_mcp.config import Config, ConfigError
 from microsoft_outlook_mcp.context import AppContext
-from microsoft_outlook_mcp.main import build_server
+from microsoft_outlook_mcp.main import build_server, resolve_run_options
 
 # The full 34-tool catalog (common + email + calendar + onedrive).
 EXPECTED_TOOLS = {
@@ -128,3 +130,38 @@ def test_search_emails_wrapper_accepts_from_alias() -> None:
     assert result.is_error is False
     assert fake.last_params is not None
     assert "from/emailAddress/address eq 'a@b.c'" in (fake.last_params.get("$filter") or "")
+
+class TestResolveRunOptions:
+    def test_defaults_to_stdio(self) -> None:
+        assert resolve_run_options(None, None, None, {}) == ("stdio", "0.0.0.0", 8080)
+
+    def test_env_http(self) -> None:
+        result = resolve_run_options(None, None, None, {"MCP_TRANSPORT": "http"})
+        assert result == ("http", "0.0.0.0", 8080)
+
+    def test_env_streamable_http_normalizes(self) -> None:
+        result = resolve_run_options(None, None, None, {"MCP_TRANSPORT": "streamable-http"})
+        assert result[0] == "http"
+
+    def test_env_sse(self) -> None:
+        assert resolve_run_options(None, None, None, {"MCP_TRANSPORT": "sse"})[0] == "sse"
+
+    def test_cli_overrides_env(self) -> None:
+        assert resolve_run_options("stdio", None, None, {"MCP_TRANSPORT": "http"})[0] == "stdio"
+
+    def test_env_host_port(self) -> None:
+        assert resolve_run_options(
+            "http", None, None, {"MCP_HOST": "127.0.0.1", "MCP_PORT": "9000"}
+        ) == ("http", "127.0.0.1", 9000)
+
+    def test_cli_port_overrides_env(self) -> None:
+        assert resolve_run_options("http", None, 9100, {"MCP_PORT": "9000"})[2] == 9100
+
+    def test_unknown_transport_raises(self) -> None:
+        with pytest.raises(ConfigError):
+            resolve_run_options(None, None, None, {"MCP_TRANSPORT": "carrier-pigeon"})
+
+    def test_bad_port_raises(self) -> None:
+        with pytest.raises(ConfigError):
+            resolve_run_options("http", None, None, {"MCP_PORT": "not-a-port"})
+
