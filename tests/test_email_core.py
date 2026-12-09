@@ -72,7 +72,8 @@ def test_search_builds_search_and_filters() -> None:
         count=25,
     )
     assert fake.last_params is not None
-    assert fake.last_params["$search"] == "'quarterly report'"
+    assert fake.last_params["$search"] == '"quarterly report"'
+    assert "$orderby" not in fake.last_params
     assert fake.last_params["$top"] == "25"
     filter_text = fake.last_params["$filter"]
     assert "from/emailAddress/address eq 'adele@contoso.com'" in filter_text
@@ -88,7 +89,7 @@ def test_search_without_optional_filters_has_no_filter_param() -> None:
     search_emails_impl(ctx, "hello", "inbox")
     assert fake.last_params is not None
     assert "$filter" not in fake.last_params
-    assert fake.last_params["$search"] == "'hello'"
+    assert fake.last_params["$search"] == '"hello"'
 
 
 def test_search_requires_query() -> None:

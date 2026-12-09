@@ -144,6 +144,13 @@ def _quote(value: str) -> str:
     return value.replace("'", "''")
 
 
+def _quote_search(value: str) -> str:
+    """Escape a string for use inside a double-quoted OData $search phrase."""
+    backslash = chr(92)
+    quote = chr(34)
+    return value.replace(backslash, backslash * 2).replace(quote, backslash + quote)
+
+
 def _split_addresses(value: str | None) -> list[str]:
     if not value:
         return []
@@ -239,9 +246,8 @@ def search_emails_impl(
         filters.append("isRead eq false")
     params: dict[str, str] = {
         "$top": str(count),
-        "$orderby": "receivedDateTime desc",
         "$select": MESSAGE_SELECT,
-        "$search": f"'{_quote(query)}'",
+        "$search": f'"{_quote_search(query)}"',
     }
     if filters:
         params["$filter"] = " and ".join(filters)
@@ -463,7 +469,10 @@ def register_email_tools(server: MCPServer, ctx: AppContext) -> None:
 
     def _search_shim(**kwargs: Any) -> str:
         kwargs["from_"] = kwargs.pop("from", None)
-        return search_emails_impl(ctx, **kwargs)
+        try:
+            return search_emails_impl(ctx, **kwargs)
+        except (GraphError, AuthError, ValueError) as exc:
+            raise ToolError(str(exc)) from exc
 
     server._tool_manager._tools["search-emails"].fn = _search_shim
 
