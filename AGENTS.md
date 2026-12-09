@@ -45,7 +45,7 @@ MIT licensed and must stand on its own.
 
 ## Layout
 
-- `src/microsoft_outlook_mcp/main.py` — server construction + stdio entry point
+- `src/microsoft_outlook_mcp/main.py` — server construction + entry point (stdio default; streamable HTTP at /mcp or SSE at /sse via `--transport http|sse` / `MCP_TRANSPORT` env)
 - `src/microsoft_outlook_mcp/config.py` — env-driven configuration
 - `src/microsoft_outlook_mcp/context.py` — `AppContext` shared by all tools
 - `src/microsoft_outlook_mcp/auth/` — MSAL auth (device code primary, loopback optional)
@@ -62,3 +62,28 @@ MIT licensed and must stand on its own.
 3. Graph errors propagate as `ToolError` carrying Graph's message. Never
    swallowed into a fake success.
 4. All token/credential diagnostics go to stderr. The MCP wire is stdout.
+
+## Deployed by Eepy-Host
+
+This repository is consumed as a git submodule of
+Kulik-Labs-Development/Eepy-Host (path `integrations/outlook-mcp`, pinned by
+commit on Eepy-Host main). Eepy-Host builds it into
+`ghcr.io/kulik-labs-development/eepy-host-outlook` (its
+`integrations/Dockerfile.outlook`, repo-root build context) and runs it as the
+Outlook sidecar: stateless streamable HTTP on :8080 at /mcp, mode selected by
+`OUTLOOK_MCP_MODE`, token cache on a named volume at
+`/home/appuser/.cache/microsoft-outlook-mcp`. Pin bumps and Eepy-Host CI are
+the deploy path. This repo ships its own `Dockerfile` for standalone
+self-hosting.
+
+## Microsoft Graph notes (live-verified against the deployed sidecar)
+
+- `$search` values must be a DOUBLE-quoted OData phrase; single quotes 400
+  ("Syntax error: character ''' is not valid at position 0"). `$search` and
+  `$orderby` are mutually exclusive in one call (400, code SearchWithOrderBy)
+  - never combine them.
+- Attachment bytes: `$select=contentBase64` can return 200 with an EMPTY
+  field. The working byte path is `$value`.
+- `offline_access` must NOT be in the requested scope list - it is a reserved
+  scope and Microsoft rejects a device-code request that includes it.
+
