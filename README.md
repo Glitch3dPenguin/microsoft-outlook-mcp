@@ -219,7 +219,7 @@ stays general Work or School: any tenant that allows user consent for those
 scopes can connect.
 
 Elevated scopes (opt-in, SharePoint tools only): `Sites.Read.All`,
-`Sites.Manage`. They are added by a separate elevated connect
+`Sites.Manage.All`. They are added by a separate elevated connect
 (`connect-sharepoint-start` returns a one-time device code;
 `connect-sharepoint-complete` activates the scopes on the cached token). The
 app registration must have them granted by an org IT (Entra) admin with admin

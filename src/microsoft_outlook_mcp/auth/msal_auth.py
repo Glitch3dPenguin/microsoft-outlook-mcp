@@ -24,7 +24,7 @@ BASE_SCOPES = [
 
 ELEVATED_SCOPES = [
     "Sites.Read.All",
-    "Sites.Manage",
+    "Sites.Manage.All",
 ]
 
 FULL_SCOPES = BASE_SCOPES + ELEVATED_SCOPES

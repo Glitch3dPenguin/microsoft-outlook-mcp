@@ -88,11 +88,12 @@ self-hosting.
   scope and Microsoft rejects a device-code request that includes it.
 - Scope split, base vs elevated (Max 12-09): the card connection flow
   requests BASE_SCOPES only, so the server stays connectable by any general
-  Work-or-School user. ELEVATED_SCOPES (Sites.Read.All, Sites.Manage) are
+  Work-or-School user. ELEVATED_SCOPES (Sites.Read.All, Sites.Manage.All) are
   added by the opt-in elevated connect (connect-sharepoint-start /
   connect-sharepoint-complete) and only reach a token where an org IT admin
   granted admin consent for the app; SharePoint tools must fail with a clear
   error when the token lacks them, never block the base connection. A
   dedicated Entra/Azure MCP server is the planned future home for admin-class
   tooling; this repo stays delegated-scoped.
+- Scope string must match the app exactly (12-10 live AADSTS70011): the Eepy Host - MCP app registration exposes Sites.Manage.All (the .All variant), so the code requests Sites.Manage.All; a plain Sites.Manage in the requested scope string is rejected by AAD even with admin consent on the .All sibling.
 
