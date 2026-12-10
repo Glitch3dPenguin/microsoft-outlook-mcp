@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/mcp-logo.png" width="96" alt="MCP logo" />
+</p>
+
 <h1 align="center">Microsoft Outlook MCP Server</h1>
 
 <p align="center">
