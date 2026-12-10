@@ -19,6 +19,8 @@ EXPECTED_TOOLS = {
     "about",
     "authenticate",
     "check-auth-status",
+    "connect-sharepoint-start",
+    "connect-sharepoint-complete",
     "list-folders",
     "create-folder",
     "list-emails",

@@ -86,9 +86,13 @@ self-hosting.
   field. The working byte path is `$value`.
 - `offline_access` must NOT be in the requested scope list - it is a reserved
   scope and Microsoft rejects a device-code request that includes it.
-- The `Sites.*` scopes in `SCOPES` are elevated delegated access: they only
-  reach a token when the app registration has them granted by an org IT admin
-  (admin consent). Personal/self-registered apps do not get them without org
-  approval. A dedicated Entra/Azure MCP server is the planned future home for
-  admin-class tooling (Max 12-09); this repo stays delegated-scoped.
+- Scope split, base vs elevated (Max 12-09): the card connection flow
+  requests BASE_SCOPES only, so the server stays connectable by any general
+  Work-or-School user. ELEVATED_SCOPES (Sites.Read.All, Sites.Manage) are
+  added by the opt-in elevated connect (connect-sharepoint-start /
+  connect-sharepoint-complete) and only reach a token where an org IT admin
+  granted admin consent for the app; SharePoint tools must fail with a clear
+  error when the token lacks them, never block the base connection. A
+  dedicated Entra/Azure MCP server is the planned future home for admin-class
+  tooling; this repo stays delegated-scoped.
 

@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 
 from microsoft_outlook_mcp.auth.msal_auth import (
+    BASE_SCOPES,
+    FULL_SCOPES,
     SCOPES,
     AuthError,
     AuthManager,
@@ -58,6 +60,7 @@ class FakeApp:
         }
         self.loopback_error: str | None = None
         self.calls: list[str] = []
+        self.device_scopes: list[str] = []
 
     def get_accounts(self) -> list[dict[str, Any]]:
         return self.accounts
@@ -66,10 +69,14 @@ class FakeApp:
         self, scopes: list[str], account: dict[str, Any]
     ) -> dict[str, Any] | None:
         self.calls.append("silent")
-        return self.silent_result
+        if self.silent_result is None:
+            return None
+        held = set(str(self.silent_result.get("scope", "")).split())
+        return self.silent_result if set(scopes) <= held else None
 
     def initiate_device_flow(self, scopes: list[str]) -> dict[str, Any]:
         self.calls.append("device-init")
+        self.device_scopes = list(scopes)
         return self.device_flow
 
     def acquire_token_by_device_flow(self, flow: dict[str, Any]) -> dict[str, Any]:
@@ -116,7 +123,7 @@ def test_status_with_silent_token(tmp_path: Path) -> None:
     fake = FakeApp(accounts=[{"username": "user@example.com"}])
     fake.silent_result = {
         "access_token": "tok",
-        "scope": "Mail.ReadWrite Calendars.ReadWrite",
+        "scope": " ".join(BASE_SCOPES),
         "expires_in": 3600,
     }
     manager = AuthManager(make_config(tmp_path), app=fake)
@@ -125,6 +132,7 @@ def test_status_with_silent_token(tmp_path: Path) -> None:
     assert status.account == "user@example.com"
     assert "Mail.ReadWrite" in status.scopes
     assert status.expires_in == 3600
+    assert status.elevated is False
 
 
 def test_ensure_token_runs_device_flow(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
@@ -140,7 +148,11 @@ def test_ensure_token_runs_device_flow(tmp_path: Path, capfd: pytest.CaptureFixt
 
 def test_ensure_token_prefers_silent(tmp_path: Path) -> None:
     fake = FakeApp(accounts=[{"username": "u@example.com"}])
-    fake.silent_result = {"access_token": "tok-silent", "scope": "x", "expires_in": 100}
+    fake.silent_result = {
+        "access_token": "tok-silent",
+        "scope": " ".join(FULL_SCOPES),
+        "expires_in": 100,
+    }
     manager = AuthManager(make_config(tmp_path), app=fake)
     assert manager.ensure_token(SCOPES) == "tok-silent"
     assert "device-init" not in fake.calls
@@ -241,4 +253,66 @@ def test_load_cache_retightens_existing_loose_file(tmp_path: Path) -> None:
     os.chmod(cache_file, 0o644)
     AuthManager(make_config(tmp_path), app=FakeApp())
     assert stat.S_IMODE(cache_file.stat().st_mode) == 0o600
+
+
+def test_status_reports_elevated_when_full_scopes_held(tmp_path: Path) -> None:
+    fake = FakeApp(accounts=[{"username": "u@example.com"}])
+    fake.silent_result = {
+        "access_token": "tok",
+        "scope": " ".join(FULL_SCOPES),
+        "expires_in": 3600,
+    }
+    manager = AuthManager(make_config(tmp_path), app=fake)
+    status = manager.status()
+    assert status.authenticated is True
+    assert status.elevated is True
+
+
+def test_start_elevated_flow_returns_device_code_message(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeApp()
+    manager = AuthManager(make_config(tmp_path), app=fake)
+    message = manager.start_elevated_flow()
+    assert "UCODE" in message
+    assert fake.device_scopes == FULL_SCOPES
+    assert "device-init" in fake.calls
+    assert "device-acquire" not in fake.calls
+    assert manager._elevated_flow is not None
+
+
+def test_complete_elevated_flow_waits_and_clears(tmp_path: Path) -> None:
+    fake = FakeApp()
+    manager = AuthManager(make_config(tmp_path), app=fake)
+    manager.start_elevated_flow()
+    token = manager.complete_elevated_flow()
+    assert token == "tok-device"
+    assert "device-acquire" in fake.calls
+    assert manager._elevated_flow is None
+
+
+def test_complete_elevated_flow_without_start_raises(tmp_path: Path) -> None:
+    manager = AuthManager(make_config(tmp_path), app=FakeApp())
+    with pytest.raises(AuthError, match="No elevated flow"):
+        manager.complete_elevated_flow()
+
+
+def test_start_elevated_flow_silent_shortcut(tmp_path: Path) -> None:
+    fake = FakeApp(accounts=[{"username": "u@example.com"}])
+    fake.silent_result = {
+        "access_token": "tok-full",
+        "scope": " ".join(FULL_SCOPES),
+        "expires_in": 100,
+    }
+    manager = AuthManager(make_config(tmp_path), app=fake)
+    message = manager.start_elevated_flow()
+    assert "already active" in message
+    assert "device-init" not in fake.calls
+
+
+def test_ensure_token_base_flow_passes_base_scopes(tmp_path: Path) -> None:
+    fake = FakeApp()
+    manager = AuthManager(make_config(tmp_path), app=fake)
+    manager.ensure_token(BASE_SCOPES)
+    assert fake.device_scopes == BASE_SCOPES
 

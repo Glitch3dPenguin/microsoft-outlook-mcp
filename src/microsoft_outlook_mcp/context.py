@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from microsoft_outlook_mcp.auth.msal_auth import SCOPES, AuthManager
+from microsoft_outlook_mcp.auth.msal_auth import BASE_SCOPES, AuthManager
 from microsoft_outlook_mcp.graph.client import GraphClient
 
 
@@ -18,5 +18,5 @@ class AppContext:
     def client(self) -> GraphClient:
         """Return the shared Graph client, building it on first use."""
         if self.graph is None:
-            self.graph = GraphClient(lambda: self.auth.ensure_token(SCOPES))
+            self.graph = GraphClient(lambda: self.auth.ensure_token(BASE_SCOPES))
         return self.graph
