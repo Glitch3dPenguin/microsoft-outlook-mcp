@@ -16,7 +16,13 @@ import msal
 
 from microsoft_outlook_mcp.config import Config
 
-SCOPES = ["Mail.ReadWrite", "Calendars.ReadWrite", "Files.ReadWrite"]
+SCOPES = [
+    "Mail.ReadWrite",
+    "Calendars.ReadWrite",
+    "Files.ReadWrite",
+    "Sites.Read.All",
+    "Sites.Manage",
+]
 
 
 class AuthError(Exception):

@@ -214,8 +214,16 @@ The command-line flags `--transport`, `--host`, and `--port` take precedence
 over the `MCP_*` variables.
 
 Scopes requested in both modes: `Mail.ReadWrite`, `Calendars.ReadWrite`,
-`Files.ReadWrite`. `offline_access` is deliberately not requested (a reserved
-scope the device-code flow handles on its own).
+`Files.ReadWrite`, `Sites.Read.All`, `Sites.Manage`. `offline_access` is
+deliberately not requested (a reserved scope the device-code flow handles on
+its own).
+
+Note on the `Sites.*` scopes: they are elevated delegated access. The app
+registration must have them added by an org IT (Entra) admin, with admin
+consent granted, before a user sign-in can include them. A self-registered
+personal app does not get them without org-admin approval, so in
+business/school deployments the SharePoint-facing tools assume that elevated
+user access has already been provided by the IT department.
 
 ## Authentication
 
