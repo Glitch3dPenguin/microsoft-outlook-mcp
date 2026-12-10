@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/outlook-logo.png" width="96" alt="Outlook logo" />
-</p>
-
 <h1 align="center">Microsoft Outlook MCP Server</h1>
 
 <p align="center">
